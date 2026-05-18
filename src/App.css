@@ -129,12 +129,14 @@
 }
 
 .login-form,
-.user-form {
+.user-form,
+.override-form {
   display: grid;
   gap: 12px;
 }
 
-.login-form label {
+.login-form label,
+.override-form label {
   display: grid;
   gap: 7px;
   color: var(--muted);
@@ -409,6 +411,14 @@ th {
   gap: 7px;
 }
 
+.override-actions {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+  margin-top: 4px;
+}
+
 .actions button,
 .event-row button {
   min-height: 34px;
@@ -433,6 +443,7 @@ th {
   .metric-grid,
   .two-column,
   .user-form,
+  .override-actions,
   .login-panel {
     grid-template-columns: 1fr;
   }

@@ -15,6 +15,12 @@ const emptyLogin = {
   password: 'test1234',
 }
 
+const emptyOverride = {
+  battery_voltage: '',
+  battery_temperature: '',
+  ambient_temperature: '',
+}
+
 function App() {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '')
   const [currentUser, setCurrentUser] = useState(() => {
@@ -25,6 +31,7 @@ function App() {
   const [loginError, setLoginError] = useState('')
   const [view, setView] = useState('dashboard')
   const [status, setStatus] = useState(null)
+  const [latestReading, setLatestReading] = useState(null)
   const [system, setSystem] = useState(null)
   const [alerts, setAlerts] = useState([])
   const [errors, setErrors] = useState([])
@@ -37,6 +44,7 @@ function App() {
     role: 'user',
     status: 'active',
   })
+  const [overrideForm, setOverrideForm] = useState(emptyOverride)
 
   const apiFetch = useCallback(
     async (path, options = {}) => {
@@ -90,6 +98,23 @@ function App() {
     }
   }, [apiFetch, logout, token])
 
+  const loadLatestReading = useCallback(async () => {
+    if (!token) return
+    try {
+      const data = await apiFetch('/readings/latest')
+      setLatestReading(data)
+      if (data?.manual_override?.enabled) {
+        setOverrideForm({
+          battery_voltage: valueForInput(data.manual_override.battery_voltage),
+          battery_temperature: valueForInput(data.manual_override.battery_temperature),
+          ambient_temperature: valueForInput(data.manual_override.ambient_temperature),
+        })
+      }
+    } catch (error) {
+      setMessage(error.message)
+    }
+  }, [apiFetch, token])
+
   const loadUsers = useCallback(async () => {
     if (!token || currentUser?.role !== 'admin') return
     try {
@@ -108,7 +133,8 @@ function App() {
 
   useEffect(() => {
     if (view === 'users') loadUsers()
-  }, [loadUsers, view])
+    if (view === 'override') loadLatestReading()
+  }, [loadLatestReading, loadUsers, view])
 
   async function handleLogin(event) {
     event.preventDefault()
@@ -197,6 +223,46 @@ function App() {
     }
   }
 
+  async function saveOverride(event) {
+    event.preventDefault()
+    setLoading(true)
+    try {
+      await apiFetch('/override/readings', {
+        method: 'POST',
+        body: JSON.stringify({
+          battery_voltage: Number(overrideForm.battery_voltage),
+          battery_temperature: Number(overrideForm.battery_temperature),
+          ambient_temperature: Number(overrideForm.ambient_temperature),
+        }),
+      })
+      setMessage('Manual override enabled')
+      await loadLatestReading()
+      await loadDashboard()
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function stopOverride(mode) {
+    setLoading(true)
+    try {
+      await apiFetch('/override/readings', {
+        method: 'POST',
+        body: JSON.stringify(mode === 'clear' ? { clear: true } : { enabled: false }),
+      })
+      setMessage(mode === 'clear' ? 'Manual override cleared' : 'Manual override disabled')
+      if (mode === 'clear') setOverrideForm(emptyOverride)
+      await loadLatestReading()
+      await loadDashboard()
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const metrics = useMemo(() => makeMetrics(status), [status])
 
   if (!token) {
@@ -259,6 +325,13 @@ function App() {
           >
             Users
           </button>
+          <button
+            className={view === 'override' ? 'active' : ''}
+            onClick={() => setView('override')}
+            disabled={currentUser?.role !== 'admin'}
+          >
+            Override
+          </button>
         </nav>
         <div className="session-box">
           <span>{currentUser?.email}</span>
@@ -280,7 +353,7 @@ function App() {
             system={system}
             updateRelay={updateRelay}
           />
-        ) : (
+        ) : view === 'users' ? (
           <Users
             changeUserStatus={changeUserStatus}
             createUser={createUser}
@@ -291,9 +364,111 @@ function App() {
             setNewUser={setNewUser}
             users={users}
           />
+        ) : (
+          <ManualOverride
+            latestReading={latestReading}
+            loading={loading}
+            overrideForm={overrideForm}
+            saveOverride={saveOverride}
+            setOverrideForm={setOverrideForm}
+            stopOverride={stopOverride}
+          />
         )}
       </section>
     </main>
+  )
+}
+
+function ManualOverride({
+  latestReading,
+  loading,
+  overrideForm,
+  saveOverride,
+  setOverrideForm,
+  stopOverride,
+}) {
+  const manualOverride = latestReading?.manual_override
+
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Manual readings</p>
+          <h2>Override telemetry</h2>
+          <p className="muted">
+            Set temporary dashboard values for battery voltage, battery temperature, and ambient temperature.
+          </p>
+        </div>
+      </header>
+
+      <section className="two-column">
+        <article className="panel">
+          <div className="panel-head">
+            <h3>Override state</h3>
+            <span>{manualOverride?.enabled ? 'enabled' : 'disabled'}</span>
+          </div>
+          <dl className="detail-list">
+            <div><dt>System status</dt><dd>{latestReading?.system_status || 'waiting'}</dd></div>
+            <div><dt>Updated by</dt><dd>{manualOverride?.updated_by || '--'}</dd></div>
+            <div><dt>Updated at</dt><dd>{formatDate(manualOverride?.updated_at)}</dd></div>
+            <div><dt>Battery voltage</dt><dd>{numberUnit(manualOverride?.battery_voltage, 'V')}</dd></div>
+            <div><dt>Battery temp</dt><dd>{numberUnit(manualOverride?.battery_temperature, 'C')}</dd></div>
+            <div><dt>Ambient temp</dt><dd>{numberUnit(manualOverride?.ambient_temperature, 'C')}</dd></div>
+          </dl>
+        </article>
+
+        <article className="panel">
+          <div className="panel-head">
+            <h3>Set values</h3>
+            <span>POST /override/readings</span>
+          </div>
+          <form className="override-form" onSubmit={saveOverride}>
+            <label>
+              Battery voltage
+              <input
+                min="0"
+                step="0.1"
+                type="number"
+                value={overrideForm.battery_voltage}
+                onChange={(event) => setOverrideForm({ ...overrideForm, battery_voltage: event.target.value })}
+                required
+              />
+            </label>
+            <label>
+              Battery temperature
+              <input
+                step="0.1"
+                type="number"
+                value={overrideForm.battery_temperature}
+                onChange={(event) => setOverrideForm({ ...overrideForm, battery_temperature: event.target.value })}
+                required
+              />
+            </label>
+            <label>
+              Ambient temperature
+              <input
+                step="0.1"
+                type="number"
+                value={overrideForm.ambient_temperature}
+                onChange={(event) => setOverrideForm({ ...overrideForm, ambient_temperature: event.target.value })}
+                required
+              />
+            </label>
+            <div className="override-actions">
+              <button className="primary-button" disabled={loading}>
+                {loading ? 'Saving...' : 'Enable override'}
+              </button>
+              <button type="button" onClick={() => stopOverride('disable')} disabled={loading}>
+                Disable
+              </button>
+              <button type="button" className="danger" onClick={() => stopOverride('clear')} disabled={loading}>
+                Clear
+              </button>
+            </div>
+          </form>
+        </article>
+      </section>
+    </>
   )
 }
 
@@ -562,6 +737,10 @@ function formatDate(value) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString()
+}
+
+function valueForInput(value) {
+  return Number.isFinite(Number(value)) ? String(value) : ''
 }
 
 export default App
